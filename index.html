@@ -1,1 +1,532 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Student Term Score Dashboard</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f1f5f9;
+  color: #1e293b;
+}
+header {
+  background: #17365d;
+  color: white;
+  padding: 25px;
+  text-align: center;
+}
+h1 { margin: 0; font-size: 26px; }
+main {
+  max-width: 1200px;
+  margin: auto;
+  padding: 20px;
+}
+.panel {
+  background: white;
+  padding: 22px;
+  border-radius: 12px;
+  margin-bottom: 20px;
+  box-shadow: 0 3px 12px #00000010;
+}
+#login {
+  max-width: 420px;
+  margin: 40px auto;
+}
+input, button, select {
+  padding: 12px;
+  margin: 5px;
+  font-size: 15px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+}
+#login input, #login button {
+  width: 100%;
+  margin: 8px 0;
+}
+button {
+  background: #2563eb;
+  color: white;
+  border: none;
+  cursor: pointer;
+}
+button:disabled { opacity: .5; }
+.classBtn { background: #64748b; min-width: 75px; }
+.active { background: #17365d; }
+.logout { background: #b91c1c; }
+.tableWrap { overflow-x: auto; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+th, td {
+  padding: 12px;
+  border-bottom: 1px solid #ddd;
+  text-align: center;
+}
+th {
+  background: #17365d;
+  color: white;
+}
+td:nth-child(2) { text-align: left; }
+tr:nth-child(even) { background: #f8fafc; }
+.rank { color: #2563eb; font-weight: bold; }
+[hidden] { display: none !important; }
+#status, #loginStatus { white-space: pre-wrap; }
+</style>
+</head>
+
+<body>
+
+<header>
+<h1>Student Term Score Dashboard</h1>
+<p>Monitor • Track • Progress</p>
+</header>
+
+<main>
+
+<section id="login" class="panel">
+<h2>Authorised Login</h2>
+<form id="loginForm">
+<label>Email address</label>
+<input id="email" type="email" required
+autocomplete="username">
+<label>Password</label>
+<input id="password" type="password" required
+autocomplete="current-password">
+<button id="signIn" type="submit">Sign In</button>
+</form>
+<p id="loginStatus"></p>
+</section>
+
+<div id="dashboard" hidden>
+
+<section class="panel">
+<strong id="account"></strong>
+<button id="logout" class="logout">Logout</button>
+</section>
+
+<section class="panel">
+<h2>Upload Excel Scores</h2>
+<p>Name | Class | Term 1 Score | Term 2 Score |
+Term 3 Score | Term 4 Score</p>
+<input type="file" id="file" accept=".xlsx,.xls">
+<button id="upload">Upload and Update</button>
+<button id="refresh">Refresh</button>
+<p id="status"></p>
+</section>
+
+<section class="panel">
+<h2>Select Class</h2>
+
+<button class="classBtn active" data-class="6A">6A</button>
+<button class="classBtn" data-class="6B">6B</button>
+<button class="classBtn" data-class="6C">6C</button>
+<button class="classBtn" data-class="6D">6D</button>
+
+<hr>
+
+<input id="search" type="search"
+placeholder="Search student name">
+
+<select id="sort">
+<option value="student_name">Student Name</option>
+<option value="term_one_score">Term 1 Score</option>
+<option value="term_two_score">Term 2 Score</option>
+<option value="term_three_score">Term 3 Score</option>
+<option value="term_four_score">Term 4 Score</option>
+</select>
+
+<select id="direction">
+<option value="asc">Ascending</option>
+<option value="desc">Descending</option>
+</select>
+
+<h3 id="classTitle">Class 6A</h3>
+<p id="count"></p>
+
+<div class="tableWrap">
+<table>
+<thead>
+<tr>
+<th>No.</th>
+<th>Name</th>
+<th>Class</th>
+<th>Term 1</th><th>Rank</th>
+<th>Term 2</th><th>Rank</th>
+<th>Term 3</th><th>Rank</th>
+<th>Term 4</th><th>Rank</th>
+</tr>
+</thead>
+<tbody id="results"></tbody>
+</table>
+</div>
+
+</section>
+</div>
+</main>
+
+<script>
+
+// REPLACE THESE TWO VALUES
+
+const URL = "YOUR_PROJECT_URL";
+const KEY = "YOUR_PUBLISHABLE_KEY";
+
+// Never put your password or secret key here.
+
+const db = window.supabase.createClient(URL, KEY, {
+  auth: { persistSession: false }
+});
+
+const $ = id => document.getElementById(id);
+
+const fields = [
+  "term_one_score",
+  "term_two_score",
+  "term_three_score",
+  "term_four_score"
+];
+
+const headings = [
+  "Name",
+  "Class",
+  "Term 1 Score",
+  "Term 2 Score",
+  "Term 3 Score",
+  "Term 4 Score"
+];
+
+const classes = ["6A", "6B", "6C", "6D"];
+
+let records = [];
+let selectedClass = "6A";
+let sessionVersion = 0;
+
+const blank = v =>
+  v == null || String(v).trim() === "";
+
+function clearSession() {
+  sessionVersion++;
+  records = [];
+  $("results").replaceChildren();
+  $("dashboard").hidden = true;
+  $("login").hidden = false;
+  $("password").value = "";
+  $("account").textContent = "";
+  $("file").value = "";
+  $("search").value = "";
+  $("status").textContent = "";
+  $("loginStatus").textContent = "";
+}
+
+$("loginForm").onsubmit = async e => {
+  e.preventDefault();
+  $("signIn").disabled = true;
+  $("loginStatus").textContent = "Signing in...";
+
+  try {
+    const { data, error } =
+      await db.auth.signInWithPassword({
+        email: $("email").value.trim(),
+        password: $("password").value
+      });
+
+    if (error) throw error;
+
+    sessionVersion++;
+    $("password").value = "";
+    $("loginStatus").textContent = "";
+    $("account").textContent = data.user.email;
+    $("login").hidden = true;
+    $("dashboard").hidden = false;
+
+    await loadRecords();
+
+  } catch (e) {
+    $("loginStatus").textContent = e.message;
+  } finally {
+    $("signIn").disabled = false;
+  }
+};
+
+$("logout").onclick = async () => {
+  const { error } = await db.auth.signOut({
+    scope: "local"
+  });
+
+  if (error) {
+    $("status").textContent = error.message;
+    return;
+  }
+
+  clearSession();
+};
+
+db.auth.onAuthStateChange(event => {
+  if (event === "SIGNED_OUT") clearSession();
+});
+
+async function loadRecords() {
+  const version = sessionVersion;
+  const all = [];
+
+  for (let start = 0; ; start += 500) {
+    const { data, error } = await db
+      .from("student_scores")
+      .select("*")
+      .order("id")
+      .range(start, start + 499);
+
+    if (version !== sessionVersion) return;
+
+    if (error) {
+      records = [];
+      render();
+      $("status").textContent = error.message;
+      return;
+    }
+
+    all.push(...data);
+    if (data.length < 500) break;
+  }
+
+  records = all;
+  render();
+}
+
+$("refresh").onclick = loadRecords;
+
+$("upload").onclick = async () => {
+  const file = $("file").files[0];
+
+  if (!file) {
+    $("status").textContent = "Please select an Excel file.";
+    return;
+  }
+
+  $("upload").disabled = true;
+  $("logout").disabled = true;
+  $("refresh").disabled = true;
+
+  let completed = 0;
+
+  try {
+    $("status").textContent = "Reading Excel file...";
+
+    const workbook = XLSX.read(
+      await file.arrayBuffer(),
+      { type: "array" }
+    );
+
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+
+    const rows = XLSX.utils.sheet_to_json(sheet, {
+      header: 1,
+      defval: null,
+      blankrows: true
+    });
+
+    const headers = (rows[0] || []).map(
+      v => String(v ?? "").trim()
+    );
+
+    for (const h of headings) {
+      if (headers.filter(x => x === h).length !== 1) {
+        throw new Error("Missing or duplicate heading: " + h);
+      }
+    }
+
+    const prepared = new Map();
+
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i];
+
+      if (row.every(blank)) continue;
+
+      const name = String(
+        row[headers.indexOf("Name")] ?? ""
+      ).trim();
+
+      const cls = String(
+        row[headers.indexOf("Class")] ?? ""
+      ).trim().toUpperCase();
+
+      if (!name || !classes.includes(cls)) {
+        throw new Error("Invalid name or class at row " + (i+1));
+      }
+
+      const key = JSON.stringify([name, cls]);
+
+      const record = prepared.get(key) || {
+        student_name: name,
+        student_class: cls
+      };
+
+      fields.forEach((field, index) => {
+        const value = row[
+          headers.indexOf(headings[index + 2])
+        ];
+
+        if (!blank(value)) {
+          if (
+            !["number", "string"].includes(typeof value) ||
+            !Number.isFinite(Number(value))
+          ) {
+            throw new Error("Invalid score at row " + (i+1));
+          }
+
+          record[field] = Number(value);
+        }
+      });
+
+      prepared.set(key, record);
+    }
+
+    if (!prepared.size) {
+      throw new Error("No student records found.");
+    }
+
+    for (const record of prepared.values()) {
+
+      const { error } = await db
+        .from("student_scores")
+        .upsert(record, {
+          onConflict: "student_name,student_class",
+          defaultToNull: false
+        });
+
+      if (error) throw error;
+
+      completed++;
+
+      $("status").textContent =
+        "Updating " + completed + " of " + prepared.size;
+    }
+
+    $("status").textContent =
+      "Success! " + completed + " student records processed.";
+
+    $("file").value = "";
+
+  } catch (e) {
+    $("status").textContent =
+      "Upload stopped: " + e.message +
+      "\nRecords already processed: " + completed;
+  } finally {
+    await loadRecords();
+    $("upload").disabled = false;
+    $("logout").disabled = false;
+    $("refresh").disabled = false;
+  }
+};
+
+function ranksFor(list, field) {
+  const sorted = list
+    .filter(r => !blank(r[field]))
+    .sort((a,b) => Number(b[field]) - Number(a[field]));
+
+  const ranks = new Map();
+  let previous = null;
+  let rank = 0;
+
+  sorted.forEach((r,i) => {
+    const score = Number(r[field]);
+
+    if (i === 0 || score !== previous) {
+      rank = i + 1;
+    }
+
+    ranks.set(r.id, rank);
+    previous = score;
+  });
+
+  return ranks;
+}
+
+function render() {
+  const list = records.filter(
+    r => r.student_class === selectedClass
+  );
+
+  const ranks = fields.map(f => ranksFor(list, f));
+
+  const search = $("search").value.trim().toLowerCase();
+  const field = $("sort").value;
+  const direction = $("direction").value === "asc" ? 1 : -1;
+
+  const visible = list.filter(r =>
+    r.student_name.toLowerCase().includes(search)
+  );
+
+  visible.sort((a,b) => {
+    if (blank(a[field]) && blank(b[field])) return 0;
+    if (blank(a[field])) return 1;
+    if (blank(b[field])) return -1;
+
+    const comparison = field === "student_name"
+      ? a[field].localeCompare(b[field])
+      : Number(a[field]) - Number(b[field]);
+
+    return comparison * direction ||
+      a.student_name.localeCompare(b.student_name);
+  });
+
+  $("classTitle").textContent = "Class " + selectedClass;
+
+  $("count").textContent =
+    visible.length + " of " + list.length + " students";
+
+  $("results").replaceChildren();
+
+  function cell(tr, value, css = "") {
+    const td = document.createElement("td");
+    td.textContent = value ?? "";
+    td.className = css;
+    tr.appendChild(td);
+  }
+
+  visible.forEach((r,i) => {
+    const tr = document.createElement("tr");
+
+    cell(tr, i + 1);
+    cell(tr, r.student_name);
+    cell(tr, r.student_class);
+
+    fields.forEach((field,index) => {
+      cell(tr, r[field]);
+      cell(tr, ranks[index].get(r.id), "rank");
+    });
+
+    $("results").appendChild(tr);
+  });
+}
+
+document.querySelectorAll(".classBtn").forEach(button => {
+  button.onclick = () => {
+    selectedClass = button.dataset.class;
+
+    document.querySelectorAll(".classBtn").forEach(b =>
+      b.classList.toggle("active", b === button)
+    );
+
+    render();
+  };
+});
+
+$("search").oninput = render;
+$("sort").onchange = render;
+$("direction").onchange = render;
+
+</script>
+</body>
+</html>
+
